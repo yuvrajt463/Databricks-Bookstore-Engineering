@@ -11,13 +11,18 @@ with expected as (
         ('orders_silver', '_loaded_at', 'timestamp'),
         ('customers_silver', 'customer_id', 'string'),
         ('customers_silver', 'country', 'string'),
+        ('customers_silver', '_loaded_at', 'timestamp'),
         ('books_silver', 'book_id', 'string'),
         ('books_silver', 'title', 'string'),
         ('books_silver', 'author', 'string'),
         ('books_silver', 'price', 'double'),
         ('books_silver', '__start_at', 'timestamp'),
         ('books_silver', '__end_at', 'timestamp'),
-        ('books_silver', 'is_quarantined', 'boolean')
+        ('books_silver', '_loaded_at', 'timestamp'),
+        ('orders_quarantine', 'quarantine_reason', 'string'),
+        ('orders_quarantine', '_loaded_at', 'timestamp'),
+        ('books_quarantine', 'quarantine_reason', 'string'),
+        ('books_quarantine', '_loaded_at', 'timestamp')
         as expected(table_name, column_name, data_type)
 ),
 actual as (
@@ -27,7 +32,13 @@ actual as (
         regexp_replace(lower(data_type), '\\s+', '') as data_type
     from {{ adapter.quote(var('source_catalog', target.database)) }}.information_schema.columns
     where lower(table_schema) = lower('{{ var('source_schema', 'bookstore_eng_pro') }}')
-      and lower(table_name) in ('orders_silver', 'customers_silver', 'books_silver')
+      and lower(table_name) in (
+          'orders_silver',
+          'customers_silver',
+          'books_silver',
+          'orders_quarantine',
+          'books_quarantine'
+      )
 )
 select
     concat(expected.table_name, '.', expected.column_name) as record_key,

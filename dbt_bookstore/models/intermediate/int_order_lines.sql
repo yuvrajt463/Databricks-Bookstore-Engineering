@@ -16,6 +16,6 @@ select
     cast(exploded.book.book_id as string) as book_id,
     cast(exploded.book.quantity as bigint) as quantity,
     cast(exploded.book.subtotal as decimal(18, 2)) as source_subtotal,
-    orders.loaded_at
+    orders.loaded_at as order_loaded_at
 from {{ ref('stg_orders') }} as orders
 lateral view posexplode(orders.books) exploded as order_line_position, book

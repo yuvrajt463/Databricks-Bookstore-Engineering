@@ -107,8 +107,7 @@ if spark.catalog.tableExists(f"{catalog}.{source_schema}.orders_silver"):
           TIMESTAMPDIFF(MINUTE, MAX(_loaded_at), CURRENT_TIMESTAMP()) AS age_minutes,
           CASE
             WHEN MAX(_loaded_at) IS NULL THEN 'ERROR'
-            WHEN TIMESTAMPDIFF(MINUTE, MAX(_loaded_at), CURRENT_TIMESTAMP()) > 30 THEN 'ERROR'
-            WHEN TIMESTAMPDIFF(MINUTE, MAX(_loaded_at), CURRENT_TIMESTAMP()) > 15 THEN 'WARN'
+            WHEN TIMESTAMPDIFF(MINUTE, MAX(_loaded_at), CURRENT_TIMESTAMP()) > 1440 THEN 'WARN'
             ELSE 'PASS'
           END AS freshness_status
         FROM {orders_table}

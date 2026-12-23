@@ -45,7 +45,7 @@ unit_tests:
       - input: ref('int_order_lines')
         format: sql
         rows: |
-          select 'L1' as order_line_id, 'O1' as order_id, timestamp('2024-01-01 12:00:00') as order_timestamp, date('2024-01-01') as order_date, cast(0 as int) as order_line_position, 'C1' as customer_id, 'B1' as book_id, cast(1 as bigint) as quantity, cast(10 as decimal(18, 2)) as source_subtotal, timestamp('2024-01-01 12:01:00') as loaded_at
+          select 'L1' as order_line_id, 'O1' as order_id, timestamp('2024-01-01 12:00:00') as order_timestamp, date('2024-01-01') as order_date, cast(0 as int) as order_line_position, 'C1' as customer_id, 'B1' as book_id, cast(1 as bigint) as quantity, cast(10 as decimal(18, 2)) as source_subtotal, timestamp('2024-01-01 12:01:00') as order_loaded_at
           union all
           select 'L2', 'O2', timestamp('2024-01-02 00:00:00'), date('2024-01-02'), cast(0 as int), 'C1', 'B1', cast(2 as bigint), cast(24 as decimal(18, 2)), timestamp('2024-01-02 00:01:00')
           union all
@@ -53,9 +53,9 @@ unit_tests:
       - input: ref('stg_books_history')
         format: sql
         rows: |
-          select 'B1' as book_id, 'Book One' as title, 'Author A' as author, cast(10 as decimal(18, 2)) as price, timestamp('2024-01-01 00:00:00') as valid_from, timestamp('2024-01-02 00:00:00') as valid_to, false as is_current, false as is_quarantined
+          select 'B1' as book_id, 'Book One' as title, 'Author A' as author, cast(10 as decimal(18, 2)) as price, timestamp('2024-01-01 00:00:00') as valid_from, timestamp('2024-01-02 00:00:00') as valid_to, false as is_current, timestamp('2024-01-01 00:01:00') as loaded_at
           union all
-          select 'B1', 'Book One', 'Author A', cast(12 as decimal(18, 2)), timestamp('2024-01-02 00:00:00'), cast(null as timestamp), true, false
+          select 'B1', 'Book One', 'Author A', cast(12 as decimal(18, 2)), timestamp('2024-01-02 00:00:00'), cast(null as timestamp), true, timestamp('2024-01-02 00:01:00')
     expect:
       format: sql
       rows: |

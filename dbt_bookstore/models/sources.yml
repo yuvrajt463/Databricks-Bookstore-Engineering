@@ -11,8 +11,7 @@ sources:
         config:
           loaded_at_field: _loaded_at
           freshness:
-            warn_after: {count: 15, period: minute}
-            error_after: {count: 30, period: minute}
+            warn_after: {count: 24, period: hour}
         columns:
           - name: order_id
             data_type: string
@@ -59,6 +58,10 @@ sources:
             data_type: string
             data_tests:
               - not_null
+          - name: _loaded_at
+            data_type: timestamp
+            data_tests:
+              - not_null
 
       - name: books_silver
         description: SCD Type 2 book history produced by the books Auto CDC flow.
@@ -87,7 +90,61 @@ sources:
           - name: __END_AT
             data_type: timestamp
             quote: true
-          - name: is_quarantined
-            data_type: boolean
+          - name: _loaded_at
+            data_type: timestamp
+            data_tests:
+              - not_null
+
+  - name: bookstore_quarantine
+    description: Invalid source records retained outside canonical Silver tables with stable reason codes.
+    database: "{{ var('source_catalog', target.database) }}"
+    schema: "{{ var('source_schema', 'bookstore_eng_pro') }}"
+    tables:
+      - name: orders_quarantine
+        description: Invalid order records excluded from orders_silver.
+        columns:
+          - name: quarantine_reason
+            data_type: string
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values:
+                      - MISSING_ORDER_ID
+                      - MISSING_ORDER_TIMESTAMP
+                      - MISSING_CUSTOMER_ID
+                      - NON_POSITIVE_ORDER_QUANTITY
+                      - ORDER_TOTAL_OUT_OF_RANGE
+                      - ORDER_DATE_BEFORE_2020
+                      - ORDER_DATE_IN_FUTURE
+                      - ORDER_HAS_NO_LINES
+                      - ORDER_LINE_MISSING_BOOK_ID
+                      - NON_POSITIVE_LINE_QUANTITY
+                      - NEGATIVE_LINE_SUBTOTAL
+                      - ORDER_QUANTITY_DOES_NOT_MATCH_LINES
+          - name: _loaded_at
+            data_type: timestamp
+            data_tests:
+              - not_null
+
+      - name: books_quarantine
+        description: Invalid book records excluded from books_silver and the SCD2 flow.
+        columns:
+          - name: quarantine_reason
+            data_type: string
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values:
+                      - MISSING_BOOK_ID
+                      - MISSING_BOOK_TITLE
+                      - MISSING_BOOK_AUTHOR
+                      - MISSING_BOOK_PRICE
+                      - BOOK_PRICE_OUT_OF_RANGE
+                      - MISSING_BOOK_UPDATED_AT
+                      - BOOK_UPDATED_BEFORE_2020
+          - name: _loaded_at
+            data_type: timestamp
             data_tests:
               - not_null

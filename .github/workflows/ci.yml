@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  static-validation:
+    name: dbt and bundle validation
+    runs-on: ubuntu-latest
+    env:
+      DBT_CATALOG: main
+      DBT_TARGET_SCHEMA: bookstore_gold_ci
+      DATABRICKS_HOST: https://localhost
+      DATABRICKS_HTTP_PATH: /sql/1.0/warehouses/ci-placeholder
+      DATABRICKS_TOKEN: ci-placeholder
+      DBT_PROFILES_DIR: dbt_bookstore
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: dbt_bookstore/requirements.txt
+
+      - name: Install validation dependencies
+        run: pip install -r dbt_bookstore/requirements.txt PyYAML check-jsonschema
+
+      - name: Configure non-secret dbt CI profile
+        run: cp dbt_bookstore/profiles.example.yml dbt_bookstore/profiles.yml
+
+      - name: Validate Python syntax
+        run: >-
+          python -m py_compile
+          "Bookstore Pipeline/transformations/1_data_ingestion.py"
+          "Bookstore Pipeline/transformations/2_expectations.py"
+          "Bookstore Pipeline/transformations/3_auto_cdc.py"
+          "Validation/DBT Validation Report.py"
+
+      - name: Resolve and parse dbt project
+        run: |
+          dbt deps --project-dir dbt_bookstore
+          dbt parse --project-dir dbt_bookstore --warn-error --no-partial-parse
+          dbt ls --project-dir dbt_bookstore --resource-type unit_test
+
+      - uses: databricks/setup-cli@v0.299.1
+
+      - name: Validate bundle configuration schema
+        run: |
+          databricks bundle schema > /tmp/databricks-bundle-schema.json
+          check-jsonschema --schemafile /tmp/databricks-bundle-schema.json databricks.yml resources/*.yml
+
+      - name: Validate YAML syntax
+        run: >-
+          python -c "import glob, yaml;
+          [yaml.safe_load(open(path, encoding='utf-8'))
+          for path in ['databricks.yml', *glob.glob('resources/*.yml'),
+          *glob.glob('dbt_bookstore/**/*.yml', recursive=True)]]"
+
+  secret-scan:
+    name: secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

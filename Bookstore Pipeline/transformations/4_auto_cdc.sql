@@ -2,7 +2,7 @@ CREATE OR REFRESH STREAMING TABLE books_silver;
 
 CREATE FLOW books_flow
 AS AUTO CDC INTO books_silver
-FROM stream(books_raw)
+FROM stream(books_valid)
 KEYS (book_id)
 SEQUENCE BY updated
 COLUMNS * EXCEPT (updated)

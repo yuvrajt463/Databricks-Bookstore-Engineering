@@ -82,3 +82,44 @@ models:
       - name: gross_sales
         data_type: decimal(18,2)
         data_tests: [not_null]
+
+unit_tests:
+  - name: fact_tracks_latest_source_change
+    description: The fact watermark advances when its order, historical book version, or customer record changes.
+    model: fct_order_line
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('int_order_lines_priced')
+        format: sql
+        rows: |
+          select
+            'L1' as order_line_id,
+            'O1' as order_id,
+            timestamp('2024-01-01 12:00:00') as order_timestamp,
+            date('2024-01-01') as order_date,
+            cast(0 as int) as order_line_position,
+            'C1' as customer_id,
+            'B1' as book_id,
+            'Author A' as author,
+            cast(2 as bigint) as quantity,
+            cast(10 as decimal(18, 2)) as unit_price,
+            cast(20 as decimal(18, 2)) as source_subtotal,
+            cast(20 as decimal(18, 2)) as calculated_subtotal,
+            timestamp('2024-01-01 12:01:00') as order_loaded_at,
+            timestamp('2024-01-01 12:02:00') as book_loaded_at
+      - input: ref('stg_customers')
+        format: sql
+        rows: |
+          select
+            'C1' as customer_id,
+            'US' as country,
+            timestamp('2024-01-01 12:03:00') as loaded_at
+    expect:
+      format: sql
+      rows: |
+        select
+          'L1' as order_line_id,
+          'US' as country,
+          timestamp('2024-01-01 12:03:00') as loaded_at

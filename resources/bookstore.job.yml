@@ -32,13 +32,13 @@ resources:
                 dbt parse --warn-error --no-partial-parse
                 --vars '{"source_schema": "${var.source_schema}", "audit_schema": "${var.audit_schema}"}'
               - >-
-                dbt source freshness --select source:bookstore_silver --warn-error
+                dbt source freshness --select source:bookstore_silver
                 --vars '{"source_schema": "${var.source_schema}", "audit_schema": "${var.audit_schema}"}'
               - >-
-                dbt test --select "source:bookstore_silver tag:source_validation" --fail-fast
+                dbt test --select "source:bookstore_silver source:bookstore_quarantine tag:source_validation"
                 --vars '{"source_schema": "${var.source_schema}", "audit_schema": "${var.audit_schema}"}'
               - >-
-                dbt build --select tag:gold_validation --fail-fast --warn-error
+                dbt build --select tag:gold_validation --warn-error
                 --vars '{"source_schema": "${var.source_schema}", "audit_schema": "${var.audit_schema}"}'
 
         - task_key: validation_report

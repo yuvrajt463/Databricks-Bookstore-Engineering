@@ -13,6 +13,8 @@ clean-targets: ["target", "dbt_packages", "logs"]
 vars:
   source_schema: bookstore_eng_pro
   audit_schema: bookstore_dbt_audit
+  incremental_reprocess_hours: 24
+  late_arriving_lookback_days: 7
 
 models:
   bookstore:
@@ -34,7 +36,7 @@ data_tests:
     +error_if: ">0"
     +warn_if: ">0"
     +store_failures: true
-    +schema: bookstore_dbt_audit
+    +schema: "{{ var('audit_schema', 'bookstore_dbt_audit') }}"
 
 on-run-end:
   - "{{ persist_validation_results(results) }}"

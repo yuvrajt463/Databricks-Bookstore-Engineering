@@ -15,6 +15,7 @@ def customers_bronze_cdc():
                     .select("v.*")
                     .filter(F.col("row_status").isin(["insert", "update"]))
                     .join(F.broadcast(country_lookup_df), F.col("country_code") == F.col("code") , "inner")
+                    .withColumn("_loaded_at", F.current_timestamp())
             )
     
 
@@ -43,4 +44,3 @@ def countries_stats():
                         F.count("order_id").alias("orders_count"),
                         F.sum("quantity").alias("books_count")
                     ))
-
