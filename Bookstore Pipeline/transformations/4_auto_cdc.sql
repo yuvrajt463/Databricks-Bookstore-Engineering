@@ -6,7 +6,8 @@ FROM stream(books_valid)
 KEYS (book_id)
 SEQUENCE BY updated
 COLUMNS * EXCEPT (updated)
-STORED AS SCD TYPE 2;
+STORED AS SCD TYPE 2
+TRACK HISTORY ON * EXCEPT (_loaded_at);
 
 CREATE OR REFRESH MATERIALIZED VIEW current_books
 AS SELECT book_id, title, author, price
@@ -25,12 +26,12 @@ CREATE OR REFRESH STREAMING TABLE books_sales(
 
 CREATE OR REFRESH MATERIALIZED VIEW authors_stats
 COMMENT "Aggregated statistics of book sales per author in 5-minute windows"
-SELECT
+AS SELECT
   author,
   window.start AS window_start,
   window.end AS window_end,
-  COUNT("order_id") AS orders_count,
-  AVG("quantity") AS avg_quantity
+  COUNT(order_id) AS orders_count,
+  AVG(quantity) AS avg_quantity
 FROM books_sales
 GROUP BY
   author,

@@ -47,21 +47,24 @@ sources:
               - not_null
 
       - name: customers_silver
-        description: Current customer state produced by the customer Auto CDC flow.
+        description: Latest customer insert or update from the customer Auto CDC flow; source deletes are not applied. The not_null tests do not store failures because dbt would copy whole customer rows, including PII.
         columns:
           - name: customer_id
             data_type: string
             data_tests:
-              - not_null
+              - not_null:
+                  config: {store_failures: false}
               - unique
           - name: country
             data_type: string
             data_tests:
-              - not_null
+              - not_null:
+                  config: {store_failures: false}
           - name: _loaded_at
             data_type: timestamp
             data_tests:
-              - not_null
+              - not_null:
+                  config: {store_failures: false}
 
       - name: books_silver
         description: SCD Type 2 book history produced by the books Auto CDC flow.

@@ -2,7 +2,7 @@
 # MAGIC %md
 # MAGIC # Strict dbt validation report
 # MAGIC
-# MAGIC This read-only report shows the latest persisted dbt results, order-source freshness, and safe stored failure records. It runs after the dbt task whether validation succeeds or fails.
+# MAGIC This read-only report shows the latest persisted dbt results, order-source freshness, and safe stored failure records. It runs after the dbt task whether validation succeeds or fails, then fails itself when the dbt task did not succeed so the job run is marked failed.
 
 # COMMAND ----------
 
@@ -11,6 +11,7 @@ import re
 dbutils.widgets.text("catalog", spark.sql("SELECT current_catalog()").first()[0])
 dbutils.widgets.text("source_schema", "bookstore_eng_pro")
 dbutils.widgets.text("audit_schema", "bookstore_dbt_audit")
+dbutils.widgets.text("dbt_result_state", "")
 
 
 def validated_identifier(widget_name):
@@ -120,7 +121,7 @@ else:
 # MAGIC %md
 # MAGIC ## Stored failure records
 # MAGIC
-# MAGIC Only business keys and stable reason codes are displayed. Results are limited to 100 rows per test table.
+# MAGIC Singular tests store business keys and stable reason codes. Generic tests store the tested value, or the whole failing row for `not_null`. Customer `not_null` failures are never stored because those rows contain PII. Results are limited to 100 rows per test table.
 
 # COMMAND ----------
 
@@ -148,3 +149,17 @@ if spark.catalog.databaseExists(f"{catalog}.{audit_schema}"):
         print("Stored test tables exist, but none contain failing rows.")
 else:
     print(f"No audit schema exists at {catalog}.{audit_schema}.")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## dbt task outcome
+
+# COMMAND ----------
+
+dbt_result_state = dbutils.widgets.get("dbt_result_state")
+if dbt_result_state and dbt_result_state != "success":
+    raise RuntimeError(
+        f"strict_dbt_validation finished with state '{dbt_result_state}'. "
+        "If dbt did not start, the results above come from an earlier run."
+    )

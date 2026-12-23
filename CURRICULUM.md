@@ -219,7 +219,7 @@ The same pattern is used for books. Only `books_valid` feeds the SCD2 flow.
 
 The earlier implementation marked invalid books but still allowed them into `books_silver`. The new design creates an actual quarantine boundary:
 
-- Invalid data remains available for investigation.
+- The parsed fields of invalid data remain available for investigation. The raw payload stays in Bronze; quarantine rows do not carry a pointer back to it.
 - Clean Silver contracts remain true.
 - dbt does not need to treat expected quarantine records as polluted Silver data.
 - Stable reason codes can drive reports, alerts, and remediation workflows.
@@ -262,7 +262,7 @@ Streaming deduplication = corrective control
 dbt uniqueness test     = detective control
 ```
 
-Duplicates arriving after Spark has evicted watermark state can still be detected by dbt, which prevents invalid Gold publication.
+The watermark also acts as a lateness cutoff. Any order that arrives behind it is dropped, whether it is a duplicate or a valid order seen for the first time. A dropped order reaches neither `orders_silver` nor `orders_quarantine`, so dbt cannot detect it. The first load and any full refresh are exposed too: if files are read out of event-time order, a newer file can advance the watermark past older valid orders.
 
 ### Exercise
 
@@ -352,8 +352,11 @@ FROM stream(books_valid)
 KEYS (book_id)
 SEQUENCE BY updated
 COLUMNS * EXCEPT (updated)
-STORED AS SCD TYPE 2;
+STORED AS SCD TYPE 2
+TRACK HISTORY ON * EXCEPT (_loaded_at);
 ```
+
+`TRACK HISTORY` keeps `_loaded_at` out of version comparison, so a resent book with an unchanged title, author, and price does not open a new version.
 
 Databricks manages two history columns:
 
@@ -408,7 +411,7 @@ data_tests:
 
 ### Audit-schema fix
 
-The earlier project hardcoded the stored-failure schema. It now renders the same `audit_schema` variable used by the bundle and audit macro. This prevents failures and invocation results from being split across different schemas.
+The earlier project hardcoded the stored-failure schema. It now renders the same `audit_schema` variable used by the bundle and audit macro. This prevents failures and invocation results from being split across different schemas. Override it with `--vars`, as the bundle does: dbt cannot read the `vars:` block of `dbt_project.yml` while rendering that same file.
 
 ### Exercise
 
@@ -483,12 +486,14 @@ sha2(
     concat_ws(
         '||',
         orders.order_id,
-        cast(orders.order_timestamp as string),
+        cast(unix_micros(orders.order_timestamp) as string),
         cast(exploded.order_line_position as string)
     ),
     256
 ) as order_line_id
 ```
+
+The timestamp is hashed as epoch microseconds because its string form depends on the session time zone. A string would give the same order line a different key in another time zone, and the merge would insert it twice.
 
 ### Why array position is part of the key
 
@@ -608,14 +613,16 @@ or order_timestamp >= timestampadd(
 1. **Processing-time lookback:** reprocess records whose contributing source changed near the last fact watermark.
 2. **Event-time lookback:** continuously reconsider recent business events for late updates and corrections.
 
-A newly loaded old order still qualifies through `_loaded_at`, even when its event timestamp is older than seven days.
+An old order that reaches `orders_silver` still qualifies through `_loaded_at`, even when its event timestamp is older than seven days. This applies only to orders that pass the Lesson 4 watermark; an order behind it never reaches dbt.
+
+A late book version reprices the affected lines, but `assert_order_line_subtotals` then fails unless the source subtotal already used the corrected price.
 
 ### Exercise
 
 Predict whether each record is selected on an incremental run:
 
 1. An order from yesterday loaded yesterday.
-2. An order from two years ago loaded five minutes ago.
+2. An order from two years ago loaded into `orders_silver` five minutes ago.
 3. A two-year-old order whose book version changed ten minutes ago.
 4. An unchanged two-year-old order.
 
@@ -722,13 +729,13 @@ Understand how test failures and invocation results are retained for investigati
 
 ### Stored failures
 
-All data tests use:
+All data tests use this setting by default:
 
 ```yaml
 +store_failures: true
 ```
 
-Failed keys and reasons are stored in the configured audit schema. The custom [`generate_schema_name.sql`](dbt_bookstore/macros/generate_schema_name.sql) macro prevents dbt from prefixing the audit schema with the development target schema.
+Failures are stored in the configured audit schema. Singular tests store keys and reason codes, but dbt's built-in `not_null` test stores the whole failing row. The `customers_silver` `not_null` tests therefore set `store_failures: false`, which keeps customer PII out of the audit schema; their failure counts are still recorded. The custom [`generate_schema_name.sql`](dbt_bookstore/macros/generate_schema_name.sql) macro prevents dbt from prefixing the audit schema with the development target schema.
 
 ### Invocation results
 
@@ -757,7 +764,7 @@ The report:
 - Shows failed nodes.
 - Shows order freshness.
 - Displays nonempty failure tables with a row limit.
-- Runs even when dbt fails.
+- Runs even when dbt fails, then raises an error if the dbt task did not succeed.
 
 ### Exercise
 
@@ -765,7 +772,7 @@ Trace how a subtotal mismatch moves from a dbt test query into a stored failure 
 
 ### Checkpoint
 
-Explain why the report uses `run_if: ALL_DONE` while the overall job still remains failed.
+Databricks derives the job result from leaf tasks. Explain why the report uses `run_if: ALL_DONE`, and why it must raise an error for the overall job to be marked failed.
 
 ## Lesson 15 — Apply a realistic source-freshness policy
 
@@ -873,7 +880,7 @@ On pull requests and pushes to `main`, CI performs:
 - dbt unit-test discovery.
 - Databricks bundle JSON-schema validation.
 - YAML syntax validation.
-- Full-history Gitleaks secret scanning.
+- Gitleaks secret scanning of the commits in the pull request or push.
 
 The workflow uses placeholder connection values only for dbt profile parsing. It does not connect to a workspace or execute SQL models.
 
@@ -882,7 +889,7 @@ The workflow uses placeholder connection values only for dbt profile parsing. It
 - Jinja, YAML, dbt resources, and Python syntax are structurally valid.
 - Expected unit tests remain discoverable.
 - Bundle files conform to the Databricks schema.
-- No known credential patterns are committed.
+- The scanned commits contain no known credential patterns.
 
 ### What CI does not prove
 
@@ -932,8 +939,8 @@ Run each scenario in an isolated development schema:
 5. An SCD2 overlap causes source validation to fail.
 6. A subtotal mismatch stores safe failure evidence and fails Gold validation.
 7. Running the same build twice preserves fact keys and row counts.
-8. A late historical order is merged into Gold.
-9. A book-price change updates only the historically affected order lines.
+8. A late order inside the seven-day watermark is merged into Gold; an order behind the watermark is absent from Silver and quarantine.
+9. A late book-price change updates only the historically affected order lines, and the subtotal test fails unless their source subtotals already used the new price.
 10. The report displays both successful and failed invocations.
 
 ### Evidence to save
@@ -957,7 +964,7 @@ Explain the project as an engineering system rather than a list of tools.
 
 ### Thirty-second explanation
 
-> I built a Databricks lakehouse pipeline for bookstore events. Auto Loader and Structured Streaming ingest raw files into Delta Bronze storage. Lakeflow validates and quarantines invalid records, deduplicates orders with event-time watermarks, and uses Auto CDC for current customer state and SCD Type 2 book history. dbt then enforces Silver contracts, performs point-in-time price joins, builds an incremental order-line fact and daily author metrics, and blocks publication when reconciliation tests fail. The workflow is deployed through a Databricks bundle and statically validated with GitHub Actions.
+> I built a Databricks lakehouse pipeline for bookstore events. Auto Loader and Structured Streaming ingest raw files into Delta Bronze storage. Lakeflow validates and quarantines invalid records, deduplicates orders with event-time watermarks, and uses Auto CDC for current customer state and SCD Type 2 book history. dbt then enforces Silver contracts, performs point-in-time price joins, and builds an incremental order-line fact and daily author metrics. Silver test failures block Gold, and Gold test failures stop downstream models and fail the job. The workflow is deployed through a Databricks bundle and statically validated with GitHub Actions.
 
 ### Five-minute explanation structure
 

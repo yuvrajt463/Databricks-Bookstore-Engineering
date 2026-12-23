@@ -117,9 +117,6 @@ unit_tests:
             'US' as country,
             timestamp('2024-01-01 12:03:00') as loaded_at
     expect:
-      format: sql
-      rows: |
-        select
-          'L1' as order_line_id,
-          'US' as country,
-          timestamp('2024-01-01 12:03:00') as loaded_at
+      format: dict
+      rows:
+        - {order_line_id: L1, country: US, loaded_at: "2024-01-01 12:03:00"}

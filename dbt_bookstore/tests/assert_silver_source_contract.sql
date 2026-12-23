@@ -29,7 +29,7 @@ actual as (
     select
         lower(table_name) as table_name,
         lower(column_name) as column_name,
-        regexp_replace(lower(data_type), '\\s+', '') as data_type
+        regexp_replace(lower(full_data_type), '\\s+', '') as data_type
     from {{ adapter.quote(var('source_catalog', target.database)) }}.information_schema.columns
     where lower(table_schema) = lower('{{ var('source_schema', 'bookstore_eng_pro') }}')
       and lower(table_name) in (

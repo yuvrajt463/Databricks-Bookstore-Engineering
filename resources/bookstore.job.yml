@@ -51,3 +51,4 @@ resources:
               catalog: ${var.catalog}
               source_schema: ${var.source_schema}
               audit_schema: ${var.audit_schema}
+              dbt_result_state: "{{tasks.strict_dbt_validation.result_state}}"

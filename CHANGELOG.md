@@ -36,9 +36,11 @@ Book reasons:
 - `BOOK_UPDATED_BEFORE_2020`
 
 - Added a seven-day order-event watermark and deduplication on `(order_id, order_timestamp)` before publication to `orders_silver`.
-- Retained the dbt duplicate-order test as defense in depth for duplicates that arrive outside the streaming watermark.
+- Retained the dbt duplicate-order test as an independent check of the published Silver table. Orders that arrive behind the watermark are dropped, so dbt cannot see them.
 - Routed only valid book records into the SCD Type 2 Auto CDC flow.
 - Added `_loaded_at` timestamps to customer and book CDC records for downstream change detection.
+- Excluded `_loaded_at` from SCD Type 2 history tracking so unchanged resent books do not open new versions.
+- Fixed `authors_stats`, which aggregated the string literals `"order_id"` and `"quantity"` instead of the columns and omitted `AS`.
 - Expanded order validation to cover nested line identifiers, quantities, subtotals, and order-to-line quantity reconciliation.
 
 Affected components:
@@ -54,6 +56,7 @@ Affected components:
 - Added required `_loaded_at` contracts for customers and SCD2 book versions.
 - Removed `is_quarantined` from `books_silver`; invalid books no longer enter the canonical Silver history.
 - Expanded the source-schema contract test to cover Silver and quarantine interfaces.
+- Changed the contract test to compare `full_data_type`, because `data_type` reports only `ARRAY` for the nested `books` column.
 - Preserved strict error severity and zero tolerated failures for all data tests.
 - Increased validation coverage from 51 to 58 data tests.
 
@@ -73,10 +76,12 @@ Affected components:
 - Added an `is_incremental()` filter to the merge-based fact model.
 - Added a configurable 24-hour processing-time reprocessing window.
 - Added a configurable seven-day event-time late-arrival window.
-- Ensured newly loaded historical orders qualify through load time even when their event date is old.
+- Ensured historical orders newly loaded into `orders_silver` qualify through load time even when their event date is old.
 - Ensured customer and book updates reprocess affected historical order lines when source load metadata advances.
 - Retained `--full-refresh` as the recovery path for out-of-band corrections that do not advance source load metadata.
 - Added a fourth dbt unit test verifying that the fact watermark uses the latest contributing source change.
+- Changed three unit-test expectations from partial SQL rows, which dbt could not execute, to `dict` rows.
+- Changed the `order_line_id` hash to use epoch microseconds so keys do not depend on the session time zone.
 
 Affected components:
 
@@ -95,6 +100,9 @@ Affected components:
 
 - Fixed custom audit-schema handling so stored test failures and `ops_dbt_validation_results` use the same configured schema.
 - Verified the fix by parsing with a non-default `custom_validation_audit` schema.
+- Removed `audit_schema` from the project `vars:` block, where an edit would have split audit output across two schemas; override it with `--vars`.
+- Disabled stored failures for the `customers_silver` `not_null` tests, which would have copied customer PII into the audit schema.
+- Made the validation report fail when the dbt task did not succeed. Databricks derives the job result from leaf tasks, so a successful report previously hid a dbt failure.
 - Changed order freshness to a warning after 24 hours.
 - Removed the blocking freshness error because the public demo bundle does not declare an expected delivery schedule.
 - Removed `--warn-error` from the source-freshness command so warnings remain visible without causing false failures.
@@ -116,7 +124,7 @@ Affected components:
 - Added dbt dependency resolution, strict parsing, and unit-test discovery.
 - Added Databricks bundle JSON-schema validation.
 - Added YAML syntax validation.
-- Added full-history secret scanning with Gitleaks.
+- Added Gitleaks secret scanning of the commits in each pull request or push.
 - Used a non-secret placeholder dbt profile for static CI.
 - Pinned the Databricks CLI setup action to `v0.299.1`.
 
@@ -137,12 +145,30 @@ Affected components:
 - `README.md`
 - `dbt_bookstore/README.md`
 
+### Upgrade notes
+
+A new deployment needs none of these steps. An environment that already ran commit `00b064f` needs:
+
+- A full refresh of `orders_silver`, `customers_silver`, and `books_silver`. Deduplication adds a stateful operator that is incompatible with the old checkpoint, and existing customer and book rows have no `_loaded_at` value.
+- `dbt build --full-refresh` for `fct_order_line`, because its `order_line_id` values change.
+
+### Known limitations
+
+- Orders that arrive behind the seven-day watermark are dropped without a quarantine record. The first load and full refreshes are exposed too if files are read out of event-time order.
+- `orders_silver` and `orders_quarantine` evaluate `ORDER_DATE_IN_FUTURE` separately against the current time, so an order stamped slightly ahead of the clock can land in both tables or neither.
+- Quarantine rows keep parsed fields only. Malformed JSON appears as `MISSING_ORDER_ID` or `MISSING_BOOK_ID` with no pointer to the Bronze event.
+- Customer delete events are ignored.
+- A late price correction fails the subtotal test unless the source subtotal already used the corrected price.
+- Gold data tests run after their model is written, so a failing `fct_order_line` test blocks `agg_author_daily` but not the fact itself.
+- If dbt does not start, the validation report shows results from an earlier run before it fails.
+
 ### Verification completed
 
 - `dbt parse --warn-error --no-partial-parse` passes with `dbt-databricks==1.12.2`.
 - Default and custom audit-schema parsing passes.
 - Manifest discovery reports seven models, 58 data tests, four unit tests, and five source tables.
 - All four unit tests are selected by the Gold validation selector.
+- All four unit tests pass, and repeated Gold builds of a one-order sample keep one fact row, on local open-source Spark with Delta Lake through `dbt-spark`. Nothing has run on Databricks.
 - Python syntax validation passes.
 - YAML parsing passes.
 - Databricks bundle JSON-schema validation passes.
@@ -154,6 +180,7 @@ Affected components:
 
 - Deploy the bundle to a Databricks workspace.
 - Run the complete Lakeflow and dbt job against a SQL warehouse.
+- Confirm the behavior implemented from Databricks documentation only: `full_data_type` spellings in the contract test, `TRACK HISTORY` updates, and the job result after a dbt failure.
 - Capture sanitized successful and intentionally failed validation results.
 - Confirm replay, checkpoint recovery, and late-arrival behavior with persisted Delta tables.
 - Record runtime and throughput measurements before making quantified performance claims.

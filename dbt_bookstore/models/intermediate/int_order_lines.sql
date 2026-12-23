@@ -3,7 +3,7 @@ select
         concat_ws(
             '||',
             orders.order_id,
-            cast(orders.order_timestamp as string),
+            cast(unix_micros(orders.order_timestamp) as string),
             cast(exploded.order_line_position as string)
         ),
         256

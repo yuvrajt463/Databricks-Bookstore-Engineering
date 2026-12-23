@@ -39,17 +39,17 @@ flowchart LR
 
 - Parses the multiplexed `orders`, `customers`, and `books` event topics.
 - Routes invalid orders and books to persistent quarantine tables with stable reason codes.
-- Deduplicates valid orders using a seven-day event-time watermark and the order business key.
-- Applies declarative customer CDC updates with Auto CDC.
+- Deduplicates valid orders on `(order_id, order_timestamp)` using a seven-day event-time watermark. Orders that arrive behind the watermark are dropped and are not quarantined.
+- Applies declarative customer CDC inserts and updates with Auto CDC; source delete events are ignored.
 - Enriches customers with country reference data using a broadcast join.
-- Tracks only validated book-price changes with Auto CDC and Slowly Changing Dimension Type 2 history.
+- Tracks only validated book title, author, and price changes with Auto CDC and Slowly Changing Dimension Type 2 history.
 
 ### Gold
 
 - Uses dbt to validate Silver contracts before publishing analytics.
 - Explodes nested orders into a merge-based incremental Delta order-line fact.
 - Prices each line from the SCD Type 2 book version valid at order time.
-- Reprocesses recent event-time data and records changed by late customer or book updates.
+- Reprocesses recent event-time data and records changed by late customer or book updates. A repriced line must still match its source subtotal to pass validation.
 - Publishes tested daily author metrics with enforced model contracts.
 
 ## Canonical workflow features
@@ -68,7 +68,7 @@ The notebooks and original nine-task implementation separately demonstrate check
 
 ## Strict dbt validation
 
-The Databricks job refreshes the declarative Silver pipeline, then runs dbt as a blocking quality gate before Gold data is published:
+The Databricks job refreshes the declarative Silver pipeline, then runs dbt as a quality gate. Silver test failures block all Gold models; Gold test failures block downstream models after the tested model has been written:
 
 ```text
 Lakeflow pipeline
@@ -81,8 +81,8 @@ Lakeflow pipeline
 - `stg_orders`, `stg_customers`, and `stg_books_history` standardize the Silver interfaces without exposing customer names, email addresses, or street addresses.
 - `int_order_lines` preserves array position and creates a deterministic order-line key. Historical prices are selected from the SCD Type 2 book version valid when each order occurred.
 - `fct_order_line` is an incremental Delta model with a 24-hour load-time reprocessing window and a seven-day event-time late-arrival window. `agg_author_daily` publishes daily orders, units, and gross sales by author.
-- Schema, uniqueness, relationship, range, SCD overlap, subtotal, and aggregate-reconciliation violations fail the job with zero tolerated failures. Because the demo has no declared delivery schedule, stale orders generate a warning after 24 hours without blocking publication.
-- Safe failure rows are stored in the configured audit schema; invocation status is written to `ops_dbt_validation_results`. The read-only report runs on both successful and failed validations while preserving the dbt task's failure state.
+- Schema, uniqueness, relationship, range, SCD overlap, subtotal, and aggregate-reconciliation violations fail the dbt task with zero tolerated failures, and the report task then fails the job run. Because the demo has no declared delivery schedule, stale orders generate a warning after 24 hours without blocking publication.
+- Failure rows are stored in the configured audit schema, except for customer `not_null` tests, whose rows would contain PII; invocation status is written to `ops_dbt_validation_results`. The read-only report runs on both successful and failed validations, then fails if the dbt task did not succeed.
 
 ## Technology stack
 

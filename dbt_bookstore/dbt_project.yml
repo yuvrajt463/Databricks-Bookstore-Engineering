@@ -12,7 +12,7 @@ clean-targets: ["target", "dbt_packages", "logs"]
 
 vars:
   source_schema: bookstore_eng_pro
-  audit_schema: bookstore_dbt_audit
+  # Set audit_schema only with --vars: this file cannot read its own vars block for +schema below.
   incremental_reprocess_hours: 24
   late_arriving_lookback_days: 7
 
