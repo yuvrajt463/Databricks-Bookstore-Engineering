@@ -11,7 +11,8 @@ select
     books.price as unit_price,
     lines.source_subtotal,
     cast(lines.quantity * books.price as decimal(18, 2)) as calculated_subtotal,
-    lines.loaded_at
+    lines.order_loaded_at,
+    books.loaded_at as book_loaded_at
 from {{ ref('int_order_lines') }} as lines
 left join {{ ref('stg_books_history') }} as books
     on lines.book_id = books.book_id

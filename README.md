@@ -1,11 +1,13 @@
 # Databricks Bookstore Lakehouse
 
+[![CI](https://github.com/yuvrajt463/Databricks-Bookstore-Engineering/actions/workflows/ci.yml/badge.svg)](https://github.com/yuvrajt463/Databricks-Bookstore-Engineering/actions/workflows/ci.yml)
+
 An end-to-end Databricks data engineering project that processes simulated bookstore events into analytics-ready datasets. It implements a medallion architecture using incremental ingestion, Structured Streaming, Delta Lake, change data capture, data-quality controls, dimensional modeling, and governed analytics.
 
-The repository includes two implementations of the pipeline:
+The repository has one canonical deployable workflow and a set of supplemental implementation examples:
 
-- A nine-task Databricks job built with PySpark and Spark SQL.
-- A declarative Databricks pipeline built with `pyspark.pipelines` and SQL.
+- **Canonical workflow:** a Lakeflow Declarative Pipeline for Bronze and Silver, followed by strict dbt validation and tested Gold models.
+- **Supplemental examples:** the original nine-task job and focused notebooks demonstrating additional Spark, Delta Lake, and governance techniques.
 
 ## Architecture
 
@@ -16,6 +18,8 @@ flowchart LR
     C --> D1["Silver<br/>Orders"]
     C --> D2["Silver<br/>Customers"]
     C --> D3["Silver<br/>Books"]
+    C --> Q1["Quarantine<br/>Invalid orders"]
+    C --> Q2["Quarantine<br/>Invalid books"]
     D1 --> E["Strict dbt validation"]
     D2 --> E
     D3 --> E
@@ -34,34 +38,37 @@ flowchart LR
 ### Silver
 
 - Parses the multiplexed `orders`, `customers`, and `books` event topics.
-- Deduplicates orders using event-time watermarks and business keys.
-- Applies customer CDC updates with `foreachBatch` and Delta Lake `MERGE`.
+- Routes invalid orders and books to persistent quarantine tables with stable reason codes.
+- Deduplicates valid orders on `(order_id, order_timestamp)` using a seven-day event-time watermark. Orders that arrive behind the watermark are dropped and are not quarantined.
+- Applies declarative customer CDC inserts and updates with Auto CDC; source delete events are ignored.
 - Enriches customers with country reference data using a broadcast join.
-- Tracks historical book-price changes with Slowly Changing Dimension Type 2 logic.
-- Creates customer-order and book-sales datasets with streaming joins.
+- Tracks only validated book title, author, and price changes with Auto CDC and Slowly Changing Dimension Type 2 history.
 
 ### Gold
 
 - Uses dbt to validate Silver contracts before publishing analytics.
-- Explodes nested orders into an incremental order-line fact.
+- Explodes nested orders into a merge-based incremental Delta order-line fact.
 - Prices each line from the SCD Type 2 book version valid at order time.
+- Reprocesses recent event-time data and records changed by late customer or book updates. A repriced line must still match its source subtotal to pass validation.
 - Publishes tested daily author metrics with enforced model contracts.
 
-## Key features
+## Canonical workflow features
 
-- Checkpointed Spark Structured Streaming with `availableNow` triggers.
-- Delta Lake ACID transactions, `MERGE`, Change Data Feed, history, and time travel.
-- Data-quality expectations, quarantine handling, table constraints, and validation checks.
-- CDC processing and downstream propagation of customer deletion requests.
-- Dynamic masking of customer data and row-level filtering through governed views.
-- Stream-to-stream and stream-to-static joins.
-- Declarative streaming tables, materialized views, Auto CDC, and SCD Type 2 flows.
+- Incremental Auto Loader ingestion into append-only, partitioned Delta Bronze storage.
+- Declarative streaming tables, explicit quarantine paths, stable reason codes, and event-time deduplication.
+- Auto CDC customer processing and validated SCD Type 2 book history.
 - Strict dbt freshness, source, unit, relationship, and reconciliation tests.
-- Stored test failures, sanitized validation results, and a read-only Databricks report.
+- Enforced Gold contracts, point-in-time price joins, and incremental Delta merge semantics.
+- Stored test failures, sanitized validation results, and a read-only Databricks validation report.
+- GitHub Actions checks for dbt parsing, Python and YAML syntax, bundle schemas, and committed secrets.
+
+## Supplemental demonstrations
+
+The notebooks and original nine-task implementation separately demonstrate checkpointed `availableNow` streams, Change Data Feed, Delta history and time travel, imperative `MERGE`, deletion propagation, stream joins, table constraints, dynamic masking, row filters, and Python, SQL, and pandas UDFs. These examples are not represented as dependencies of the canonical Lakeflow/dbt workflow.
 
 ## Strict dbt validation
 
-The Databricks job refreshes the declarative Silver pipeline, then runs dbt as a blocking quality gate before Gold data is published:
+The Databricks job refreshes the declarative Silver pipeline, then runs dbt as a quality gate. Silver test failures block all Gold models; Gold test failures block downstream models after the tested model has been written:
 
 ```text
 Lakeflow pipeline
@@ -73,9 +80,9 @@ Lakeflow pipeline
 
 - `stg_orders`, `stg_customers`, and `stg_books_history` standardize the Silver interfaces without exposing customer names, email addresses, or street addresses.
 - `int_order_lines` preserves array position and creates a deterministic order-line key. Historical prices are selected from the SCD Type 2 book version valid when each order occurred.
-- `fct_order_line` is an incremental Delta model, and `agg_author_daily` publishes daily orders, units, and gross sales by author.
-- Freshness, schema, uniqueness, relationship, range, SCD overlap, subtotal, and aggregate-reconciliation violations fail the job with zero tolerated failures.
-- Safe failure rows are stored in `bookstore_dbt_audit`; invocation status is written to `ops_dbt_validation_results`. The read-only report runs on both successful and failed validations while preserving the dbt task's failure state.
+- `fct_order_line` is an incremental Delta model with a 24-hour load-time reprocessing window and a seven-day event-time late-arrival window. `agg_author_daily` publishes daily orders, units, and gross sales by author.
+- Schema, uniqueness, relationship, range, SCD overlap, subtotal, and aggregate-reconciliation violations fail the dbt task with zero tolerated failures, and the report task then fails the job run. Because the demo has no declared delivery schedule, stale orders generate a warning after 24 hours without blocking publication.
+- Failure rows are stored in the configured audit schema, except for customer `not_null` tests, whose rows would contain PII; invocation status is written to `ops_dbt_validation_results`. The read-only report runs on both successful and failed validations, then fails if the dbt task did not succeed.
 
 ## Technology stack
 
@@ -103,7 +110,10 @@ Lakeflow pipeline
 ├── dbt_bookstore/            # Strict validation and tested Gold models
 ├── resources/                # Source-controlled Databricks pipeline and job
 ├── Validation/               # Read-only validation report notebook
+├── .github/workflows/        # Public dbt, bundle, syntax, and secret checks
 ├── databricks.yml            # Bundle variables and development target
+├── CHANGELOG.md               # Material implementation changes and verification status
+├── CURRICULUM.md              # Sequential implementation and interview-learning guide
 ├── Copy-Datasets.ipynb       # Dataset setup and shared processing utilities
 ├── Custom Functions.ipynb    # Python, SQL, and pandas UDF examples
 └── Reset and Rebuild.ipynb   # Development-environment cleanup

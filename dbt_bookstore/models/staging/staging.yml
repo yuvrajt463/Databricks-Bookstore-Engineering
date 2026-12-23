@@ -18,6 +18,8 @@ models:
         description: Customer business identifier.
       - name: country
         description: Enriched customer country.
+      - name: loaded_at
+        description: Time the current customer version entered Silver.
 
   - name: stg_books_history
     description: Normalized SCD Type 2 book history.
@@ -28,3 +30,5 @@ models:
         description: Inclusive start of the book-version validity window.
       - name: valid_to
         description: Exclusive end of the validity window; null for the current version.
+      - name: loaded_at
+        description: Time the book version entered the Silver SCD2 flow.
